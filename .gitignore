@@ -6,3 +6,4 @@ app/providers/__pycache__
 app/tools/__pycache__
 files
 checklist.txt
+dockerfile
