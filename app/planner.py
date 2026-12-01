@@ -58,7 +58,7 @@ async def generate_plan(state: StateTracker, llm_provider: BaseLLMProvider, avai
         messages = [
             Message(role="system", content=system_prompt)
         ]
-        messages.extend(state.chat_request.messages)
+        messages.extend(state.chat_request_messages)
         result = await llm_provider.generate_structured_json(
             messages=messages,
             schema=PLAN_JSON_SCHEMA

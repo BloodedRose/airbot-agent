@@ -3,10 +3,10 @@ from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from .database import get_db, init_db
+from .database import get_db, init_db, AsyncSessionLocal
 from .crud import get_model_config, create_model_config, create_mcp_config, get_mcp_configs, get_all_mcp_configs, get_all_model_configs
 from .models import ChatRequest, StateTracker, ModelConfigCreate, MCPServerConfigCreate, UserCreate, UserAccessUpdate, TableRequest, Message
-from .schema import User, ModelConfig, MCPServerConfig
+from .schema import User, ModelConfig, MCPServerConfig, Artifact
 from .providers.factory import get_llm_provider
 from .planner import generate_plan
 from .executor import execute_plan
@@ -19,10 +19,58 @@ from .auth import verify_password, create_access_token, get_current_user
 from .tools.database_repositry import get_artifact
 from .tools.artifact_service import export_dataset
 from .tools.helpers import RedisPython
-import json, math, os
+import json, math, os, asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone, timedelta
+from sqlalchemy import delete
+from pathlib import Path
+
+THRESHOLD_DAYS=0.5
+
+#===================================== LifeSpan Tasks =================================================
+
+def delete_files_sync(file_paths: list[str]) -> None:
+    for path in file_paths:
+        try:
+            Path(path).unlink(missing_ok=True)
+        except OSError as e:
+            print(f"Failed to delete {path}: {e}")
 
 
-app = FastAPI(title="Helium")
+async def cleanup_artifacts():
+    try:
+        while True:
+            try:
+                async with AsyncSessionLocal() as db:
+                    deletion_timestamp= datetime.now() - timedelta(days=THRESHOLD_DAYS)
+                    result = await db.execute(select(Artifact).where(Artifact.created_at <= deletion_timestamp))
+                    deletion_files = result.scalars().all()
+                    print(f"Found {len(deletion_files)} expired artifacts")
+                    if deletion_files:
+                        deletion_files_path :list =[file.storage_path for file in deletion_files]
+                        await asyncio.to_thread(delete_files_sync, deletion_files_path)
+                        await db.execute(delete(Artifact).where(Artifact.id.in_([a.id for a in deletion_files])))
+                        await db.commit()
+                        print("Deletion of expired artifacts completed")
+            except Exception as e:
+                print("An error occured in cleanup function", str(e))
+            await asyncio.sleep(THRESHOLD_DAYS * 24 * 3600)
+    except asyncio.CancelledError:
+        print("Daily task stopped during shutdown.")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(cleanup_artifacts())
+    yield
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+
+app = FastAPI(title="Helium", lifespan=lifespan)
 render= Jinja2Templates(directory="app/templates").TemplateResponse
 redis_client = RedisPython()
 

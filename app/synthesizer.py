@@ -25,7 +25,7 @@ async def stream_final_response(state: StateTracker, llm_provider: BaseLLMProvid
     try:
         system_prompt = _build_synthesis_prompt(state)
         messages = [Message(role="system", content=system_prompt)]
-        messages.extend(state.chat_request.messages)
+        messages.extend(state.chat_request_messages)
         async for chunk in llm_provider.stream_text(messages):
             if isinstance(chunk, dict) and "error" in chunk:
                 yield f"data: {json.dumps(chunk)}\n\n"

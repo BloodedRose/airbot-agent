@@ -81,6 +81,7 @@ class OllamaAdapter(BaseLLMProvider):
                 tools=safe_tools, 
                 think=False
             )
+            print("RESPONSE\n \n", response, "\n \n")
             if hasattr(response, 'message'):
                 msg_obj = response.message
                 text_content = getattr(msg_obj, 'content', "")
