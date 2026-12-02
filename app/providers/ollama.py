@@ -129,6 +129,7 @@ class OllamaAdapter(BaseLLMProvider):
         try:
             formatted_messages = self._format_messages(messages)
             stream = await self.client.chat(
+                think=False,
                 model=self.model_name,
                 messages=formatted_messages,
                 stream=True

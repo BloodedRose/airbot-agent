@@ -7,3 +7,4 @@ app/tools/__pycache__
 files
 checklist.txt
 dockerfile
+token_calculation.py
