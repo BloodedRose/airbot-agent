@@ -66,8 +66,18 @@
         <!-- Input Area -->
         <div class="p-4 bg-white border-t flex gap-3 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] z-20">
             <button onclick="clearHistory()" class="bg-slate-500 text-white px-5 py-3 rounded-lg font-bold hover:bg-slate-600 transition-colors shadow-sm" title="Clear Chat History">Clear</button>
-            <input type="text" id="userInput" placeholder="Ask the agent..." class="flex-1 p-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-inner text-gray-800" onkeypress="handleEnter(event)">
-            <button onclick="sendMessage()" class="bg-blue-600 text-white px-8 py-3 rounded-lg font-bold hover:bg-blue-700 transition-colors shadow-sm">Send</button>
+            <input type="text" id="userInput" placeholder="Ask the agent..." class="flex-1 p-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-inner text-gray-800 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed" onkeypress="handleEnter(event)">
+            
+            <!-- Stop Button (Hidden initially) -->
+            <button id="stopBtn" onclick="stopGenerating()" class="hidden bg-red-500 text-white px-8 py-3 rounded-lg font-bold hover:bg-red-600 transition-colors shadow-sm flex items-center gap-2">
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clip-rule="evenodd"></path></svg>
+                Stop
+            </button>
+            
+            <!-- Send Button -->
+            <button id="sendBtn" onclick="sendMessage()" class="bg-blue-600 text-white px-8 py-3 rounded-lg font-bold hover:bg-blue-700 transition-colors shadow-sm flex items-center gap-2">
+                Send
+            </button>
         </div>
     </div>
 
@@ -84,8 +94,37 @@
         }
         
         let chatHistory = [];
-        let currentChatId = generateUUID(); // Generates fresh ID on page load
-        const API_BASE = "";
+        let currentChatId = generateUUID(); 
+        const API_BASE = "http://127.0.0.1:8000";
+
+        // --- Abort & UI State Controllers ---
+        let activeRequestController = null;
+        let isGenerating = false;
+
+        function toggleUIState(generating) {
+            isGenerating = generating;
+            const sendBtn = document.getElementById("sendBtn");
+            const stopBtn = document.getElementById("stopBtn");
+            const userInput = document.getElementById("userInput");
+
+            if (generating) {
+                sendBtn.classList.add("hidden");
+                stopBtn.classList.remove("hidden");
+                userInput.disabled = true;
+            } else {
+                sendBtn.classList.remove("hidden");
+                stopBtn.classList.add("hidden");
+                userInput.disabled = false;
+                setTimeout(() => userInput.focus(), 100); // Refocus input automatically
+            }
+        }
+
+        function stopGenerating() {
+            if (activeRequestController) {
+                activeRequestController.abort(); // Triggers the AbortError in fetch
+                activeRequestController = null;
+            }
+        }
 
         // --- Utilities ---
         function escapeHTML(str) {
@@ -134,8 +173,9 @@
         }
 
         function clearHistory() {
+            if (isGenerating) stopGenerating();
             chatHistory = [];
-            currentChatId = generateUUID(); // Regenerate UUID for a completely new session
+            currentChatId = generateUUID(); 
             document.getElementById("chatBox").innerHTML = '';
         }
 
@@ -159,9 +199,7 @@
                     headers: { "accept": "*/*" }
                 });
 
-                if (!res.ok) {
-                    throw new Error(`HTTP ${res.status} (${res.statusText})`);
-                }
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
                 const blob = await res.blob();
                 const blobUrl = window.URL.createObjectURL(blob);
@@ -263,7 +301,7 @@
                     body: JSON.stringify({ file_id: combinedId, page: page, page_size: pageSize })
                 });
 
-                if (!res.ok) throw new Error(`HTTP ${res.status} (${res.statusText})`);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const dataObj = await res.json();
 
                 renderTableHTML(containerId, fileId, filename, dataObj, pageSize);
@@ -366,6 +404,8 @@
 
         // --- Core Chat Stream ---
         async function sendMessage() {
+            if (isGenerating) return; // Prevent concurrent requests
+
             const input = document.getElementById("userInput");
             const text = input.value.trim();
             const userEmail = document.getElementById("userEmail").value.trim();
@@ -375,11 +415,8 @@
 
             input.value = "";
             appendMessage("user", text);
-            
-            // Push locally for rendering (Optional now since backend manages state, but keeps UI happy)
             chatHistory.push({ role: "user", content: text });
 
-            // Updated Payload: Sending 'chat_id' and 'user_text' natively!
             const payload = {
                 chat_id: currentChatId,
                 user_text: text,
@@ -400,11 +437,16 @@
             let currentSpanBuffer = "";
             const pendingToolBlocks = [];
 
+            // Activate generating state & controller
+            toggleUIState(true);
+            activeRequestController = new AbortController();
+
             try {
                 const res = await fetch(`${API_BASE}/v1/chat`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload)
+                    body: JSON.stringify(payload),
+                    signal: activeRequestController.signal // Link the abort signal
                 });
 
                 if (!res.ok) {
@@ -616,8 +658,19 @@
                 chatHistory.push({ role: "assistant", content: fullAssistantText });
 
             } catch (err) {
-                contentContainer.innerHTML += `<div class="text-red-500 mt-3 p-3 bg-red-50 rounded-lg text-sm border border-red-200">Connection failed: ${escapeHTML(err.message)}</div>`;
-                chatHistory.pop();
+                if (err.name === 'AbortError') {
+                    contentContainer.innerHTML += `<div class="text-orange-500 mt-2 text-sm font-semibold italic flex items-center gap-1">
+                        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"></path></svg>
+                        Generation stopped by user.
+                    </div>`;
+                    chatHistory.push({ role: "assistant", content: fullAssistantText });
+                } else {
+                    contentContainer.innerHTML += `<div class="text-red-500 mt-3 p-3 bg-red-50 rounded-lg text-sm border border-red-200">Connection failed: ${escapeHTML(err.message)}</div>`;
+                    chatHistory.pop();
+                }
+            } finally {
+                toggleUIState(false);
+                activeRequestController = null;
             }
         }
 
@@ -628,7 +681,6 @@
         // --- Table Export Logic ---
         async function triggerTableExport(fileId, filename, format, selectElement) {
             if (!format) return; 
-            
             if (selectElement) selectElement.value = "";
             
             const url = `${API_BASE}/v1/files/${encodeURIComponent(fileId)}?export=true&export_format=${encodeURIComponent(format)}`;

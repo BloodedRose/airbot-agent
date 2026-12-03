@@ -1,9 +1,11 @@
 import json
+from datetime import datetime, date
 from typing import List, Dict, Any, AsyncGenerator
 from .models import StateTracker, Message
 from .providers.base import BaseLLMProvider
 from .tools.registry import tool_registry
 from .tools.artifact_service import export_dataset, process_odata_execution_result
+from .templates import master_prompt
 
 def _build_execution_context(state: StateTracker) -> str:
     """Builds a summary of previously completed tasks to feed into the current step."""
@@ -39,7 +41,11 @@ async def execute_plan(state: StateTracker, llm_provider: BaseLLMProvider, avail
                 f"{artifact_context}\n"
                 "Evaluate the task and use the available tools to complete it."
             )
-            messages = [Message(role="system", content=system_prompt)]
+            combined_system = (
+                f"{master_prompt.format(datetime=datetime.now(), day=date.today().strftime('%A'))}\n\n"
+                f"{system_prompt}"
+            )
+            messages = [Message(role="system", content=combined_system)]
             messages.extend(state.chat_request_messages) 
             agent_result = await llm_provider.invoke_tool_agent(messages, available_tools)
             if isinstance(agent_result, dict) and "error" in agent_result:

@@ -175,6 +175,9 @@ async def chat_endpoint(request: ChatRequest, background_tasks:BackgroundTasks, 
                             pass
                     state.chat_request_messages.append(Message(role="assistant", content=final_assistant_text))
                     yield f"data: {json.dumps({'type': 'done', 'input_tokens': state.total_input_tokens, 'output_tokens': state.total_output_tokens})}\n\n"
+            except asyncio.CancelledError:
+                print(f"Chat {request.chat_id} generation aborted by user.")
+                raise
             except Exception as e:
                 # if attempt == 1 and current_config.fallback_display_name:
                 #     yield f"data: {json.dumps({'type': 'fallback', 'message': f'Provider failed, switching to {current_config.fallback_display_name}'})}\n\n"
@@ -184,12 +187,19 @@ async def chat_endpoint(request: ChatRequest, background_tasks:BackgroundTasks, 
                 #             yield event
                 #         return
                 yield f"data: {json.dumps({'type': 'error', 'message': 'Execution failed', 'details': str(e)})}\n\n"
+            finally:
+                new_turn_messages = state.chat_request_messages[history_length:]
+                if new_turn_messages:
+                    background_tasks.add_task(redis_client.store_turn, chat_id=request.chat_id, new_messages=new_turn_messages)
             new_turn_messages = state.chat_request_messages[history_length:]
             if new_turn_messages:
                 background_tasks.add_task(redis_client.store_turn, chat_id=request.chat_id, new_messages=new_turn_messages)
         return StreamingResponse(execute_with_fallback(db_config), media_type="text/event-stream")
     except Exception as e:
         return JSONResponse(status_code=500,content={"message": "Critical server error in chat endpoint", "error": str(e),"status_code": 500})
+    finally:
+        pass
+
 
 
 @app.post("/v1/get_table_response/")

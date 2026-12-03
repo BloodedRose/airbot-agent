@@ -1,9 +1,11 @@
 import json, re
 from typing import AsyncGenerator, List, Dict, Any
+from datetime import datetime, date
 from .models import StateTracker, Message
 from .providers.base import BaseLLMProvider
 from .tools.registry import tool_registry
 from .tools .artifact_service import process_odata_execution_result, export_dataset, get_file_schema, load_file_generate_chart
+from .templates import master_prompt
 
 #Refusal Regex's
 REFUSAL_REGEX = re.compile(
@@ -19,12 +21,12 @@ async def run_react_agent(state: StateTracker, llm_provider: BaseLLMProvider, av
         state.artifact_registry = {}
     for step in range(max_steps):
         execution_messages = messages.copy()
+        system_content = master_prompt.format(datetime=datetime.now(), day=date.today().strftime("%A"))
         if state.artifact_registry:
-            registry_context = "Active Session Artifacts (You can use these file_ids in your tools):\n"
+            system_content= "Active Session Artifacts (You can use these file_ids in your tools):\n"
             for fid, details in state.artifact_registry.items():
-                registry_context += f"- File ID: {fid} | Query/Type: {details.get('query', details.get('type', 'N/A'))}\n"
-            execution_messages.insert(0, Message(role="system", content=registry_context))
-
+                system_content += f"- File ID: {fid} | Query/Type: {details.get('query', details.get('type', 'N/A'))}\n"
+        execution_messages.insert(0, Message(role="system", content=system_content))
         agent_result = await llm_provider.invoke_tool_agent(execution_messages, available_tools)
         if isinstance(agent_result, dict) and "error" in agent_result:
             yield f"data: {json.dumps(agent_result)}\n\n"
